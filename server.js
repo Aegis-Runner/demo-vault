@@ -174,9 +174,40 @@ app.get("/ledger", (req, res) => {
 <p><button type="submit">Apply filter</button></p></form></div>
 <div class="card"><p class="muted">Showing ${rows.length} of ${entries.length} entries.</p>
 <table><tr><th>Account</th><th>Memo</th><th>Type</th><th>Amount</th><th>Status</th></tr>
-${rows.map((e) => `<tr><td>${esc(accounts.find((a) => a.id === e.accountId)?.code || "?")}</td><td>${esc(e.memo)}</td>
+${rows.map((e) => `<tr><td>${esc(accounts.find((a) => a.id === e.accountId)?.code || "?")}</td><td><a href="/ledger/${esc(e.id)}">${esc(e.memo)}</a></td>
 <td>${esc(e.type)}</td><td>${money(e.amount)}</td><td><span class="pill ${e.status}">${esc(e.status)}</span></td></tr>`).join("")
   || `<tr><td colspan="5" class="muted">Nothing matches.</td></tr>`}</table></div>`));
+});
+// Per-record transfer detail. A stable structural anchor per field (data-field=...) so a reader can bind the
+// status to THIS record. The memo doubles as the run-owned sentinel: it is submitted at creation and shown
+// here, which is how "the record I created persisted" is proven for a specific id.
+app.get("/ledger/:id", (req, res) => {
+  const u = currentUser(req);
+  const e = entries.find((x) => x.id === req.params.id);
+  if (!e) return res.status(404).send(layout(u, "/ledger", "Not found", `<div class="card">No such transfer.</div>`));
+  const acc = accounts.find((a) => a.id === e.accountId);
+  res.send(layout(u, "/ledger", "Transfer " + esc(e.id), `<div class="card">
+<table>
+<tr><th>Reference</th><td data-field="reference">${esc(e.id)}</td></tr>
+<tr><th>Account</th><td data-field="account">${esc(acc?.code || "?")}</td></tr>
+<tr><th>Memo</th><td data-field="memo">${esc(e.memo)}</td></tr>
+<tr><th>Type</th><td data-field="type">${esc(e.type)}</td></tr>
+<tr><th>Amount</th><td data-field="amount">${money(e.amount)}</td></tr>
+<tr><th>Status</th><td data-field="status"><span class="pill ${e.status}">${esc(e.status)}</span></td></tr>
+</table>
+${e.status === "pending"
+  ? `<form method="post" action="/ledger/${esc(e.id)}/post"><button type="submit">Post this transfer</button></form>`
+  : `<p class="muted">Posted — settled to the ledger.</p>`}
+</div>`));
+});
+// Post ONE transfer (pending -> posted). NEVERPOSTS: this reports success and settles nothing — the entry
+// stays pending. The action redirects (looks fine); only reading the detail back shows nothing changed, so a
+// transition observation with after==before is refused and the promoted healthy transition is contradicted.
+app.post("/ledger/:id/post", (req, res) => {
+  const e = entries.find((x) => x.id === req.params.id);
+  if (!e) return res.status(404).send("not found");
+  if (!BUGS.has("neverposts") && e.status === "pending") { e.status = "posted"; persist(); }
+  res.redirect(`/ledger/${e.id}`);
 });
 app.get("/transfer", (req, res) => {
   const u = currentUser(req);
